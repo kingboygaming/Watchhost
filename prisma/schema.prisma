@@ -1,0 +1,329 @@
+// SV Health Watch — Prisma Schema
+// Version: 1.0
+// This schema defines the database entities for the SV Health Watch system.
+// Do not run destructive migrations. Do not reset or delete existing records.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  USER
+  CAREGIVER
+  ADMIN
+}
+
+enum DeviceConnectionState {
+  BLE_CONNECTED
+  BLE_DISCONNECTED
+  UNKNOWN
+}
+
+enum CloudSyncState {
+  CLOUD_SYNCED
+  SYNC_PENDING
+  UNKNOWN
+}
+
+enum AlertType {
+  SOS
+  FALL
+  LOW_BATTERY
+  DEVICE_ERROR
+}
+
+enum AlertPriority {
+  INFO
+  MEDIUM
+  HIGH
+  EMERGENCY
+}
+
+enum AlertDeliveryState {
+  DETECTED
+  DEVICE_RECORDED
+  RECEIVED_BY_PHONE
+  SAVED_LOCALLY
+  PENDING_SYNC
+  SENT_TO_SERVER
+  SERVER_ACKNOWLEDGED
+  REMOTE_NOTIFICATION_CONFIRMED
+  DELIVERY_UNKNOWN
+  FAILED
+}
+
+enum AlertLifecycleState {
+  OPEN
+  ACKNOWLEDGED
+  CANCELLED_BY_OWNER
+  RESOLVED
+}
+
+enum AlertLifecycleAction {
+  CREATED
+  ACKNOWLEDGED
+  CANCELLED_BY_OWNER
+  RESOLVED
+}
+
+enum RecordSyncStatus {
+  PENDING
+  SYNCED
+  FAILED
+}
+
+enum MotionState {
+  STILL
+  WALKING
+  RUNNING
+  FALL_SUSPECTED
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  email        String   @unique
+  passwordHash String
+  role         UserRole @default(USER)
+  name         String?
+  avatarUrl    String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  devices        Device[]
+  caregivers     Caregiver[]     @relation("careReceiverOf") // where this user is the caregiver
+  careReceiverOf Caregiver[]     @relation("caregivers") // where this user is the care receiver
+  syncLogs       SyncLog[]
+  connectionLogs ConnectionLog[]
+
+  @@index([email])
+  @@index([role])
+}
+
+model Device {
+  id              String                @id @default(uuid()) @db.Uuid
+  deviceId        String                @unique // e.g. "WATCH_001"
+  name            String
+  firmwareVersion String?
+  protocolVersion String?
+  bootId          String? // random per boot
+  batteryPercent  Int?
+  connectionState DeviceConnectionState @default(UNKNOWN)
+  cloudSyncState  CloudSyncState        @default(UNKNOWN)
+  lastSeen        DateTime?
+  lastSync        DateTime?
+  pendingCount    Int                   @default(0)
+  ownerUserId     String                @db.Uuid
+  isSimulated     Boolean               @default(false)
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  owner             User               @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  healthRecords     HealthRecord[]
+  motionRecords     MotionRecord[]
+  alertEvents       AlertEvent[]
+  deviceConnections DeviceConnection[]
+  syncLogs          SyncLog[]
+  connectionLogs    ConnectionLog[]
+
+  @@index([deviceId])
+  @@index([ownerUserId])
+  @@index([connectionState])
+  @@index([cloudSyncState])
+}
+
+model HealthRecord {
+  id             String           @id @default(uuid()) @db.Uuid
+  deviceId       String
+  bootId         String
+  sequenceNumber Int
+  heartRateBpm   Int?
+  spo2Percent    Int?
+  signalQuality  Int // 0-100
+  rrIntervalMs   Int?
+  isValid        Boolean          @default(false)
+  recordedAt     DateTime
+  receivedAt     DateTime         @default(now())
+  syncStatus     RecordSyncStatus @default(PENDING)
+  syncAttempts   Int              @default(0)
+  isSimulated    Boolean          @default(false)
+  source         String           @default("UNKNOWN")
+
+  device Device @relation(fields: [deviceId], references: [deviceId], onDelete: Cascade)
+
+  @@unique([deviceId, bootId, sequenceNumber])
+  @@index([deviceId])
+  @@index([bootId])
+  @@index([sequenceNumber])
+  @@index([syncStatus])
+  @@index([recordedAt])
+}
+
+model MotionRecord {
+  id             String           @id @default(uuid()) @db.Uuid
+  deviceId       String
+  bootId         String
+  sequenceNumber Int
+  accelX         Int // milli-g
+  accelY         Int
+  accelZ         Int
+  gyroX          Int // milli-deg/s
+  gyroY          Int
+  gyroZ          Int
+  motionState    MotionState
+  eventFlags     Int // bitmask
+  isFallDetected Boolean          @default(false) // experimental, not clinical
+  recordedAt     DateTime
+  receivedAt     DateTime         @default(now())
+  syncStatus     RecordSyncStatus @default(PENDING)
+  isSimulated    Boolean          @default(false)
+  source         String           @default("UNKNOWN")
+
+  device Device @relation(fields: [deviceId], references: [deviceId], onDelete: Cascade)
+
+  @@unique([deviceId, bootId, sequenceNumber])
+  @@index([deviceId])
+  @@index([bootId])
+  @@index([sequenceNumber])
+  @@index([syncStatus])
+  @@index([motionState])
+  @@index([recordedAt])
+}
+
+model AlertEvent {
+  id                      String              @id @default(uuid()) @db.Uuid
+  deviceId                String
+  bootId                  String
+  eventSequence           Int
+  eventId                 String              @unique // device_id:boot_id:event_sequence
+  alertType               AlertType
+  priority                AlertPriority
+  deliveryState           AlertDeliveryState  @default(DETECTED)
+  lifecycleState          AlertLifecycleState @default(OPEN)
+  eventTimestamp          DateTime
+  receivedAt              DateTime            @default(now())
+  ackedByAppAt            DateTime?
+  ackedByServerAt         DateTime?
+  remoteNotifiedAt        DateTime?
+  caregiverAcknowledgedAt DateTime?
+  lifecycleUpdatedAt      DateTime?
+  lifecycleActorUserId    String?             @db.Uuid
+  lifecycleActorRole      String?
+  syncStatus              RecordSyncStatus    @default(PENDING)
+  isSimulated             Boolean             @default(false)
+  source                  String              @default("UNKNOWN")
+
+  device    Device          @relation(fields: [deviceId], references: [deviceId], onDelete: Cascade)
+  auditLogs AlertAuditLog[]
+
+  @@unique([deviceId, bootId, eventSequence])
+  @@index([deviceId])
+  @@index([bootId])
+  @@index([eventSequence])
+  @@index([eventId])
+  @@index([deliveryState])
+  @@index([lifecycleState])
+  @@index([syncStatus])
+  @@index([eventTimestamp])
+}
+
+model AlertAuditLog {
+  id             String               @id @default(uuid()) @db.Uuid
+  alertId        String               @db.Uuid
+  eventId        String
+  action         AlertLifecycleAction
+  fromState      AlertLifecycleState
+  toState        AlertLifecycleState
+  actorUserId    String?              @db.Uuid
+  actorRole      String?
+  idempotencyKey String?
+  occurredAt     DateTime             @default(now())
+
+  alert AlertEvent @relation(fields: [alertId], references: [id], onDelete: Cascade)
+
+  @@unique([alertId, action, idempotencyKey])
+  @@index([alertId, occurredAt])
+  @@index([eventId])
+  @@index([actorUserId])
+}
+
+model DeviceConnection {
+  id              String                @id @default(uuid()) @db.Uuid
+  deviceId        String
+  connectedAt     DateTime              @default(now())
+  disconnectedAt  DateTime?
+  bleConnected    Boolean               @default(true)
+  connectionState DeviceConnectionState @default(BLE_CONNECTED)
+
+  device Device @relation(fields: [deviceId], references: [deviceId], onDelete: Cascade)
+
+  @@index([deviceId])
+  @@index([connectedAt])
+}
+
+model SyncLog {
+  id           String           @id @default(uuid()) @db.Uuid
+  deviceId     String
+  recordCount  Int
+  status       RecordSyncStatus
+  startedAt    DateTime         @default(now())
+  completedAt  DateTime?
+  errorMessage String?
+  userId       String?          @db.Uuid
+
+  user   User?  @relation(fields: [userId], references: [id])
+  device Device @relation(fields: [deviceId], references: [deviceId], onDelete: Cascade)
+
+  @@index([deviceId])
+  @@index([status])
+  @@index([startedAt])
+}
+
+model SyncReceipt {
+  id             String           @id @default(uuid()) @db.Uuid
+  idempotencyKey String
+  deviceId       String
+  userId         String           @db.Uuid
+  status         RecordSyncStatus @default(PENDING)
+  response       Json?
+  errorMessage   String?
+  startedAt      DateTime         @default(now())
+  completedAt    DateTime?
+
+  @@unique([userId, idempotencyKey])
+  @@index([deviceId, startedAt])
+}
+
+model ConnectionLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  deviceId  String
+  eventType String // "ble_connect", "ble_disconnect", "sync_start", "sync_end", "error"
+  message   String?
+  timestamp DateTime @default(now())
+  userId    String?  @db.Uuid
+
+  user   User?  @relation(fields: [userId], references: [id])
+  device Device @relation(fields: [deviceId], references: [deviceId], onDelete: Cascade)
+
+  @@index([deviceId])
+  @@index([timestamp])
+}
+
+model Caregiver {
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @db.Uuid // the user who grants access (care receiver account owner)
+  caregiverUserId String   @db.Uuid // the caregiver who receives access
+  permissions     String   @default("view") // e.g. "view", "view,sos", "view,sos,manage"
+  createdAt       DateTime @default(now())
+
+  user         User @relation("caregivers", fields: [userId], references: [id], onDelete: Cascade)
+  careReceiver User @relation("careReceiverOf", fields: [caregiverUserId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, caregiverUserId])
+  @@index([userId])
+  @@index([caregiverUserId])
+}

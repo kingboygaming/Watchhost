@@ -1,0 +1,7 @@
+{
+  "apiBase": "",
+  "wsBase": "",
+  "timeoutMs": 10000,
+  "pollIntervalMs": 15000,
+  "freshMs": 300000
+}
