@@ -5,7 +5,7 @@
   "private": true,
   "scripts": {
     "build": "nest build",
-    "vercel-build": "prisma generate && nest build",
+    "vercel-build": "node scripts/vercel-build.js",
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main",
@@ -15,6 +15,7 @@
     "prisma:seed": "prisma db seed",
     "test": "jest",
     "test:web": "node --test tests/sv-sos.test.cjs",
+    "test:vercel-build": "node --test scripts/vercel-build.test.cjs",
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage"
   },

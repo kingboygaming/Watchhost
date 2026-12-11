@@ -6,7 +6,12 @@ const globalForPrisma = globalThis as unknown as {
 };
 
 function resolveRuntimeDatabaseUrl(): string | undefined {
-  return process.env.DATABASE_URL_POOLED || process.env.DATABASE_URL;
+  return (
+    process.env.DATABASE_URL_POOLED ||
+    process.env.POSTGRES_PRISMA_URL ||
+    process.env.DATABASE_URL ||
+    process.env.POSTGRES_URL
+  );
 }
 
 @Injectable()
